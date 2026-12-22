@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GenshinSlimmer v14, Python port of GenshinSlimmer.ps1 (original by dnullptr).
+"""GenshinSlimmer v15 engine rules (7.3), Python port of GenshinSlimmer.ps1 (original by dnullptr).
 
 Stubs cutscene videos and the UGC audio cache to 0 bytes, then updates the
 game's manifests so the in-game patcher does not download them again.
@@ -11,8 +11,10 @@ Close the game and the launcher first. Standard library only.
 
 import base64
 import json
+import os
 import re
 import shutil
+import ssl
 import stat
 import sys
 import urllib.request
@@ -44,20 +46,20 @@ CATEGORIES = {
     "5": ("Fontaine", "*Fontaine* *LQ14*"),
     "6": ("Natlan", "*Natlan* *LQ15*"),
     "7": ("Nod-Krai", "*NodKrai* *NK_* *LQ16*"),
-    "8": ("Snezhnaya 7.0-7.1", "*AQ7008* *AQ7009* *AQ7013* *AQ7017* *AQ7019* *AQ7020* *ZD70* *ZD71* *AQ70_* *AQ71*"),
-    "8b": ("Snezhnaya 7.2 (finish the 7.2 AQ first!)", "*AQ7023* *AQ7025* *AQ7031* *ZD72* *AQ72* *LQ17*"),
+    "8": ("Snezhnaya 7.0-7.2", "*AQ7008* *AQ7009* *AQ7013* *AQ7017* *AQ7019* *AQ7020* *AQ7023* *AQ7025* *AQ7031* *ZD70* *ZD71* *ZD72* *AQ70_* *AQ71* *AQ72* *LQ17*"),
+    "8b": ("Snezhnaya 7.3 (finish the 7.3 AQ first!)", "*AQ7033* *AQ7034* *AQ7035* *AQ7036* *AQ7037* *ZD73* *AQ73* *LQ18*"),
     "9": ("Events & Misc", "*battlePass* *ChangeWeather* *EQ* *FD_* *GY* *Memories* *Reunion* *ShieldingResources* *Backstory*"),
     "10": ("UGC Cache (BeyondUGC)", "*"),
     "11": ("Boy Traveler videos", "*Boy*.usm* *PlayerBoy*.usm*"),
     "12": ("Girl Traveler videos", "*Girl*.usm* *PlayerGirl*.usm*"),
 }
-# Bulk options cover everything up to 7.1 and always keep 7.2.
+# Bulk options cover everything up to 7.2 and always keep 7.3.
 BULK_REGIONS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
 BULK = {"0": None, "b": "11", "g": "12"}
 
 # RSA private key for query_cur_region (key_id=5), same as in the PowerShell script.
 DISPATCH_KEY_XML = "<RSAKeyValue><Modulus>sJbFp3WcsiojjdQtVnTuvtawL2m4XxK93F6lCnFwcZqUP39txFGGlrogHMqreyawIUN7E5shtwGzigzjW8Ly5CryBJpXP3ehNTqJS7emb+9LlC19Oxa1eQuUQnatgcsd16DPH7kJ5JzN3vXnhvUyk4Qficdmm0uk7FRaNYFi7EJs4xyqFTrp3rDZ0dzBHumlIeK1om7FNt6Nyivgp+UybO7kl0NLFEeSlV4S+7ofitWQsO5xYqKAzSzz+KIRQcxJidGBlZ1JN/g5DPDpx/ztvOWYUlM7TYk6xN3focZpU0kBzAw/rn94yW9z8jpXfzk+MvWzVL/HAcPy4ySwkay0Nw==</Modulus><Exponent>AQAB</Exponent><P>19wQUISXtpnmCrEZfbyZ6IwOy8ZCVaVUtbTjVa8UyfNglzzJG3yzcXU3X35v5/HNCHaXbG2qcbQLThnHBA+obW3RDo+Q49V84Zh1fUNH0ONHHuC09kB//gHqzn/4nLf1aJ2O0NrMyrZNsZ0ZKUKQuVCqWjBOmTNUitcc8RpXZ8s=</P><Q>0W09POM/It7RoVGI+cfbbgSRmzFo9kzSp5lP7iZ81bnvUMabu2nv3OeGc3Pmdh1ZJFRw6iDM6VVbG0uz8g+f8+JT32XdqM7MJAmgfcYfTVBMiVnh330WNkeRrGWqQzB2f2Wr+0vJjU8CAAcOWDh0oNguJ1l1TSyKxqdL8FsA38U=</Q><DP>udt1AJ7psgOYmqQZ+rUlH6FYLAQsoWmVIk75XpE9KRUwmYdw8QXRy2LNpp9K4z7C9wKFJorWMsh+42Q2gzyoHHBtjEf4zPLIb8XBg3UmpKjMV73Kkiy/B4nHDr4I5YdO+iCPEy0RH4kQJFnLjEcQLT9TLgxh4G7d4B2PgdjYYTk=</DP><DQ>rdgiV2LETCvulBzcuYufqOn9/He9i4cl7p4jbathQQFBmSnkqGQ+Cn/eagQxsKaYEsJNoOxtbNu/7x6eVzeFLawYt38Vy0UuzFN5eC54WXNotTN5fk2VnKU4VYVnGrMmCobZhpbYzoZhQKiazby/g60wUtW9u7xXzqOdM/428Yk=</DQ><InverseQ>cGxDsdUW6B/B/nz9QgIhfnKrauCa8/SEVjzoHA6bdlLJNaw8Hlq2cW00ZcCGlXOXLCBBNl9Nn7rf00169TKFx2urNnEK52WKuOOPPDbDuEwAtuoarP8fx21TnF9d4E9ukmJ4ABx3oe8Y1ia/yoCCML3L4L6FbOpbu2vGi1L6zmo=</InverseQ><D>PMpalrBtVgQdoziUtvugKMA9fMT3PHt2MsO+Kx8sJ1+gg0952Sh7na3LWj4G1GlYHstdNj2kWJzUUsTnC/LLrPJ/yEfdmzKyo2FYXGGHgWcubH9QaiQCKv5qdormZhUnW9C3HOOVXUcBtCyRHKuSUqgcN1EWqIVc7CKJv3ugM1aEP5HF/IbDAmfKdllJd0tstKLP9AdA2v/5R+QpEFrG3QJ9TuY4tnGjLp80DEd0FwEk8cLKH5oO8RuLHudKdxJTwm7/jxgnwOuCVtmxcJigDlTPw0wO5oQyCg1YIVBWgRxGQRShofsGVZ3dRQVE+cNnUHgGaStWhETxrnzc6pLBqQ==</D></RSAKeyValue>"
-SEEDS = {"7.2.0": "018bc9560abc707f", "7.0.0": "d9f572e5464f160f"}
+SEEDS = {"7.3.0": "018bc9560abc707f", "7.2.0": "018bc9560abc707f", "7.0.0": "d9f572e5464f160f"}
 
 
 # --- file helpers ---
@@ -159,8 +161,10 @@ def manifests(game):
 
 def sync_manifest(game):
     persistent = game / PERSISTENT
-    # Clear partial downloads and unpatched server manifests.
-    for f in list((persistent / "VideoAssets").rglob("*.tmp")) + list(persistent.glob("*versions_remote*")):
+    # Clear partial downloads, unpatched server manifests and cache_versions_* download queues.
+    stale = (list((persistent / "VideoAssets").rglob("*.tmp")) + list((persistent / "AudioAssets").rglob("*.tmp"))
+             + list(persistent.glob("*versions_remote*")) + list(persistent.glob("cache_versions_*")))
+    for f in stale:
         if f.is_file():
             make_writable(f)
             f.unlink()
@@ -190,6 +194,7 @@ def sync_manifest(game):
         print(f"  {path.name}: {count} entries")
         total += count
 
+    fix_download_pref(game)
     if total == 0:
         print(f"WARNING: {len(names)} stubbed files, but no manifest entry matched them.")
     else:
@@ -332,6 +337,98 @@ def read_text(path, default=""):
         return default
 
 
+def ssl_context():
+    """Default context; if Python has no CA bundle, fall back to the system one."""
+    ctx = ssl.create_default_context()
+    if ctx.cert_store_stats()["x509_ca"] == 0:
+        for bundle in ("/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/certs/ca-certificates.crt",
+                       "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"):
+            if Path(bundle).is_file():
+                return ssl.create_default_context(cafile=bundle)
+    return ctx
+
+
+# --- DownloadPref (7.3+): "common res exist" flag ---
+# The file is: 2 byte checksum + (XOR key13 of base64(XOR key10 of JSON)). Without
+# resCategoryStatusDict["0"] == 1 the game logs "Not set common res exist flag, force download"
+# and fetches every file again, ignoring the stubbed manifest. Algorithm as in SlimmerLauncher v15.
+KEY10 = bytes([0xea, 0xab, 0x1c, 0x32, 0x12, 0x88, 0x77, 0x61, 0x58, 0x38])
+KEY13 = bytes([0xac, 0xaa, 0x13, 0x08, 0x28, 0x12, 0x69, 0xf2, 0xc6, 0x26, 0x99, 0x87, 0x82])
+KEY3 = bytes([0xea, 0x32, 0x51, 0x69, 0xc8])
+
+
+def xor(data, key):
+    return bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
+
+
+def pref_checksum(body):
+    return sum((b * KEY3[i % 5]) & 0xFF for i, b in enumerate(body)) & 0xFFFF
+
+
+def decode_pref(raw):
+    body = raw[2:]
+    if pref_checksum(body) != int.from_bytes(raw[:2], "little"):
+        raise ValueError("DownloadPref checksum mismatch")
+    return json.loads(xor(base64.b64decode(xor(body, KEY13)), KEY10).decode("utf-8"))
+
+
+def encode_pref(data):
+    plain = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    body = xor(base64.b64encode(xor(plain, KEY10)), KEY13)
+    return pref_checksum(body).to_bytes(2, "little") + body
+
+
+def fix_download_pref(game):
+    """Set the common-res flag. Returns True if changed, False if already set / unreadable."""
+    path = game / PERSISTENT / "DownloadPref"
+    if not path.is_file():
+        return False
+    try:
+        raw = path.read_bytes()
+        data = decode_pref(raw)
+        if encode_pref(data) != raw:
+            print("DownloadPref re-encodes differently; leaving it alone.")
+            return False
+    except Exception as e:
+        print(f"Could not read DownloadPref ({e}); leaving it alone.")
+        return False
+    before = json.dumps(data, sort_keys=True)
+    if isinstance(data.get("resCategoryStatusDict"), dict):
+        data["resCategoryStatusDict"]["0"] = 1
+    data["incrementVerify"] = True
+    if json.dumps(data, sort_keys=True) == before:
+        return False
+    shutil.copyfile(path, path.with_name("DownloadPref.bak"))
+    make_writable(path)
+    path.write_bytes(encode_pref(data))
+    print("DownloadPref: set common-res flag (backup: DownloadPref.bak).")
+    return True
+
+
+def cached_revision(game):
+    """R the game itself saw from the server: Persistent/cache_versions_<R> (written when it starts a download)."""
+    found = [int(m.group(1)) for f in (game / PERSISTENT).glob("cache_versions_*")
+             if (m := re.fullmatch(r"cache_versions_(\d+)", f.name))]
+    return str(max(found)) if found else None
+
+
+def promote_remote(game):
+    """Use the server manifests the game already downloaded (*_versions_remote) as the new *_versions_persist."""
+    persistent = game / PERSISTENT
+    done = 0
+    for remote, persist in (("res_versions_remote", "res_versions_persist"),
+                            ("data_versions_remote", "data_versions_persist"),
+                            ("silence_data_versions_remote", "silence_data_versions_persist")):
+        src, dst = persistent / remote, persistent / persist
+        if src.is_file() and src.stat().st_size > 0:
+            if dst.exists():
+                make_writable(dst)
+            shutil.copyfile(src, dst)
+            shutil.copyfile(src, dst.with_name(dst.name + ".bak"))
+            done += 1
+    return done
+
+
 def fetch_live_revisions(game):
     """Return {'R','S','D','source'} from the live dispatch server, or None."""
     persistent = game / PERSISTENT
@@ -339,8 +436,10 @@ def fetch_live_revisions(game):
     version = read_text(persistent / "ScriptVersion")
     if not version:
         m = re.search(r"^\s*game_version\s*=\s*([0-9.]+)", read_text(game / "config.ini"), re.M)
-        version = m.group(1) if m else "7.2.0"
-    seeds = dict.fromkeys([SEEDS.get(version, SEEDS["7.2.0"]), SEEDS["7.2.0"]])
+        version = m.group(1) if m else "7.3.0"
+    # SLIMMER_DISPATCH_SEED lets you supply a newer ProtoDispatchKey when the built-in seeds are rejected.
+    seeds = dict.fromkeys(filter(None, [os.environ.get("SLIMMER_DISPATCH_SEED"),
+                                        SEEDS.get(version, SEEDS["7.3.0"]), SEEDS["7.3.0"]]))
     hosts = (["cngfdispatch", "cnqddispatch"] if channel.startswith("CN")
              else ["oseurodispatch", "osusadispatch", "osasiadispatch"])
 
@@ -351,9 +450,13 @@ def fetch_live_revisions(game):
                    f"&account_type=1&dispatchSeed={seed}&key_id=5")
             try:
                 request = urllib.request.Request(url, headers={"User-Agent": "GenshinSlimmer/14"})
-                with urllib.request.urlopen(request, timeout=8) as resp:
+                with urllib.request.urlopen(request, timeout=8, context=ssl_context()) as resp:
                     content = base64.b64decode(json.load(resp)["content"])
-                props = parse_proto(parse_proto(rsa_decrypt(content))[3])
+                root = parse_proto(rsa_decrypt(content))
+                if 3 not in root:
+                    print(f"  {host}: seed {seed} rejected for {channel}{version}")
+                    continue
+                props = parse_proto(root[3])
                 r = parse_proto(props[22])[1]
                 if r:
                     return {"R": str(r), "S": str(props.get(18, "")), "D": str(props.get(14, "")), "source": host}
@@ -387,6 +490,78 @@ def delete_and_restore(game, files):
     print(f"Deleted {len(targets)} stubs.")
     print(f"Restored {restore_manifest(game, names)} manifest entries.")
     print(f"Restored {restore_pkg_version(game, names)} pkg_version entries.")
+
+
+def missing_videos(game):
+    """Videos the manifest lists but that are not on disk (the game would download these): [(name, bytes)]."""
+    have = {f.name.lower() for rel in VIDEO_DIRS for f in find_files(game, [rel], "*")}
+    seen, out = set(), []
+    for path in manifests(game):
+        if path.name != "res_versions_persist":
+            continue
+        for line in read_lines(path):
+            rn = remote_name(line)
+            size = re.search(r'"fileSize":\s*(\d+)', line)
+            if rn and rn.startswith("StandaloneWindows64/") and rn.lower().endswith(".usm") and size:
+                name = rn.split("/")[-1]
+                if name.lower() not in have and name.lower() not in seen:
+                    seen.add(name.lower())
+                    out.append((name, int(size.group(1))))
+    return out
+
+
+def missing_ugc(game):
+    """BeyondUGC audio the manifest lists but that is not on disk: [(name, bytes)]."""
+    have = {f.name.lower() for f in find_files(game, UGC_DIRS, "*")}
+    out = []
+    for line in read_lines(game / PERSISTENT / "res_versions_persist"):
+        rn = remote_name(line)
+        size = re.search(r'"fileSize":\s*(\d+)', line)
+        if rn and rn.startswith("BeyondUGC/") and size and rn.split("/")[-1].lower() not in have:
+            out.append((rn.split("/")[-1], int(size.group(1))))
+    return out
+
+
+def stub_missing(game, key="0"):
+    """Create 0 byte stubs for missing videos in the chosen bulk set, so the game does not download them."""
+    patterns = " ".join(CATEGORIES[k][1] for k in BULK_REGIONS)
+    if BULK.get(key):
+        patterns += " " + CATEGORIES[BULK[key]][1]
+    todo = [(n, sz) for n, sz in missing_videos(game) if matches(n, patterns) and not matches(n, CATEGORIES["8b"][1])]
+    ugc = missing_ugc(game)
+    print(f"{len(ugc)} missing UGC audio files ({sum(sz for _, sz in ugc) / 1024**3:.1f} GB).")
+    rest = [(n, sz) for n, sz in missing_videos(game) if (n, sz) not in todo]
+    print(f"{len(todo)} missing videos match ({sum(sz for _, sz in todo) / 1024**3:.1f} GB the game would download).")
+    print(f"{len(rest)} other missing videos are left alone ({sum(sz for _, sz in rest) / 1024**3:.1f} GB): 7.3 AQ, other gender, uncategorised.")
+    if not (todo or ugc) or ask("Create empty stub files for them? (y/N)").lower() != "y":
+        return
+    ugc_dir = game / UGC_DIRS[1]
+    ugc_dir.mkdir(parents=True, exist_ok=True)
+    for name, _ in ugc:
+        (ugc_dir / name).touch()
+    folder = game / VIDEO_DIRS[0]
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, _ in todo:
+        (folder / name).touch()
+    print(f"Created {len(todo)} stubs.")
+    sync_manifest(game)
+
+
+def prepare_launch(game):
+    """One-shot fix after an update or on a partial install; each step is skipped if not needed."""
+    persistent = game / PERSISTENT
+    cached = cached_revision(game)
+    if cached and read_text(persistent / "res_revision") != cached:
+        print(f"Server revision seen by the game: {cached} (local {read_text(persistent / 'res_revision', 'none')}).")
+        if ask("Adopt the downloaded server manifests and this revision? (y/N)").lower() == "y":
+            print(f"Adopted {promote_remote(game)} manifest(s).")
+            for name in ("res_revision", "res_revision_eternal"):
+                (persistent / name).write_text(cached, encoding="ascii")
+    stub_missing(game, "0")
+    sync_manifest(game)  # also patches the manifests and sets the DownloadPref flag
+    if fix_download_pref(game) is False:
+        print("DownloadPref already correct.")
+    print("Done. Launch the game once; the download should now be small.")
 
 
 def stub(game, key, label):
@@ -451,10 +626,16 @@ def revisions(game):
     if live:
         print(f"  Server ({live['source']}): R={live['R']} S={live['S']} D={live['D']}")
     else:
-        print("  Could not fetch. Enter the R number manually.")
+        print("  Could not fetch. Enter the R number manually, or set SLIMMER_DISPATCH_SEED to a newer seed.")
 
-    choice = ask("\n[1] Use server R  [2] Enter R manually  [Enter] Back:")
-    if choice == "1" and live:
+    cached = cached_revision(game)
+    if cached:
+        print(f"  The game's own download cache says the server R is {cached}.")
+    choice = ask("\n[1] Use server R  [2] Enter R manually  [3] Use R from game cache + adopt downloaded server manifests  [Enter] Back:")
+    if choice == "3" and cached:
+        print(f"Adopted {promote_remote(game)} server manifest(s) from the game's download.")
+        new = cached
+    elif choice == "1" and live:
         new = live["R"]
     elif choice == "2":
         new = ask("New resource revision:").lstrip("Rr")
@@ -506,16 +687,18 @@ def get_game_path():
 def main():
     game = get_game_path()
     while True:
-        print(f"\n=== GenshinSlimmer v14 ===  {game}\n")
+        print(f"\n=== GenshinSlimmer v15 ===  {game}\n")
         for key, (label, _) in CATEGORIES.items():
             print(f"{key:>3}. {label}")
         print("""
-  0. STUB ALL (up to 7.1 + events + UGC)
+  0. STUB ALL (up to 7.2 + events + UGC)
   b. STUB ALL + Boy videos
   g. STUB ALL + Girl videos
 
   s. Scan sizes
   m. Sync manifest
+  a. Fix everything before launch (after an update / stuck on a big download)
+  x. Stub videos the install is missing (stops the big download)
   r. Revisions
   p. Launcher pkg_version (experimental)
   u. Restore (delete stubs, let the game re-download)
@@ -527,11 +710,15 @@ def main():
             stub(game, choice, CATEGORIES[choice][0])
         elif choice in BULK:
             extra = f" + {CATEGORIES[BULK[choice]][0]}" if BULK[choice] else ""
-            stub(game, choice, "All up to 7.1 + events + UGC" + extra)
+            stub(game, choice, "All up to 7.2 + events + UGC" + extra)
         elif choice == "s":
             scan(game)
         elif choice == "m":
             sync_manifest(game)
+        elif choice == "a":
+            prepare_launch(game)
+        elif choice == "x":
+            stub_missing(game, ask("Also stub which gender's videos? [b]oy / [g]irl / [Enter] neither:").lower())
         elif choice == "r":
             revisions(game)
         elif choice == "p":
